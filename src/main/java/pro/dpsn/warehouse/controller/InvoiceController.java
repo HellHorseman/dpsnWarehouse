@@ -104,7 +104,7 @@ public class InvoiceController {
 
     @GetMapping("/{id}/scan")
     @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'STOREKEEPER')")
-    public InvoiceItem scanItem(@PathVariable Long id, @RequestParam String qrCode) {
-        return invoiceService.scanItemInInvoice(id, qrCode);
+    public InvoiceItem scanItem(@PathVariable Long id, @RequestParam String qrCode, Authentication authentication) {
+        return invoiceService.scanAndProcess(id, qrCode, authentication.getName());
     }
 }

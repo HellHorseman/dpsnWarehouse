@@ -392,17 +392,84 @@ public class InvoiceServiceImpl implements InvoiceService {
     }
 
     @Override
-    public InvoiceItem scanItemInInvoice(Long invoiceId, String qrCode) {
+    @Transactional
+    public InvoiceItem scanAndProcess(Long invoiceId, String qrCode, String username) {
         Invoice invoice = invoiceRepository.findById(invoiceId)
                 .orElseThrow(() -> new RuntimeException("Накладная не найдена"));
 
         Unit unit = unitRepository.findByQrCode(qrCode)
                 .orElseThrow(() -> new RuntimeException("Оборудование с таким QR не найдено"));
 
-        // Ищем этот юнит в накладной
-        return invoice.getItems().stream()
-                .filter(item -> unit.getId().equals(item.getUnitId()))
+        // Ищем строку в накладной
+        InvoiceItem item = invoice.getItems().stream()
+                .filter(i -> unit.getId().equals(i.getUnitId()))
                 .findFirst()
                 .orElseThrow(() -> new RuntimeException("Этого оборудования нет в выбранной накладной"));
+
+        // ЛОГИКА ОТГРУЗКИ (если черновик)
+        if ("draft".equals(invoice.getStatus())) {
+            if (!"warehouse".equals(unit.getStatus())) {
+                throw new RuntimeException("Оборудование уже не на складе (статус: " + unit.getStatus() + ")");
+            }
+            unit.setStatus("client");
+            unit.setUpdatedAt(ZonedDateTime.now());
+            unitRepository.save(unit);
+
+            item.setQtyShipped(item.getQtyPlanned());
+
+            // Пишем в историю
+            Movement movement = new Movement();
+            movement.setUnitId(unit.getId());
+            movement.setInvoiceId(invoice.getId());
+            movement.setFromStatus("warehouse");
+            movement.setToStatus("client");
+            movement.setComment("Отгрузка через сканер по накладной №" + invoice.getId());
+            movementRepository.save(movement);
+        }
+        // ЛОГИКА ПРИЁМКИ (если отгружена)
+        else if ("shipped".equals(invoice.getStatus()) || "partially_returned".equals(invoice.getStatus())) {
+            if (item.getQtyReturned() > 0) {
+                throw new RuntimeException("Это оборудование уже принято");
+            }
+            String oldStatus = unit.getStatus();
+            unit.setStatus("warehouse");
+            unit.setCurrentBoxId(null);
+            unit.setUpdatedAt(ZonedDateTime.now());
+            unitRepository.save(unit);
+
+            item.setQtyReturned(item.getQtyShipped());
+
+            // Пишем в историю
+            Movement movement = new Movement();
+            movement.setUnitId(unit.getId());
+            movement.setInvoiceId(invoice.getId());
+            movement.setFromStatus(oldStatus);
+            movement.setToStatus("warehouse");
+            movement.setComment("Приёмка через сканер по накладной №" + invoice.getId());
+            movementRepository.save(movement);
+        } else {
+            throw new RuntimeException("Нельзя сканировать в накладную со статусом " + invoice.getStatus());
+        }
+
+        invoice.setUpdatedAt(ZonedDateTime.now());
+
+        // Проверяем, всё ли отгружено/принято, чтобы обновить статус накладной
+        if ("draft".equals(invoice.getStatus())) {
+            boolean allShipped = invoice.getItems().stream().allMatch(i -> i.getQtyShipped() >= i.getQtyPlanned());
+            if (allShipped) {
+                invoice.setStatus("shipped");
+                invoice.setShippedBy(username); // Записываем, кто отгрузил
+            }
+        } else {
+            boolean allReturned = invoice.getItems().stream().allMatch(i -> i.getQtyReturned() >= i.getQtyShipped());
+            if (allReturned) {
+                invoice.setStatus("returned");
+            } else {
+                invoice.setStatus("partially_returned");
+            }
+        }
+
+        invoiceRepository.save(invoice);
+        return item;
     }
 }
