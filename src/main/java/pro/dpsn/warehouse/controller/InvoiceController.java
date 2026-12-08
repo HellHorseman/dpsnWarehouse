@@ -105,4 +105,10 @@ public class InvoiceController {
     public InvoiceItem scanItem(@PathVariable Long id, @RequestParam String qrCode, Authentication authentication) {
         return invoiceService.scanAndProcess(id, qrCode, authentication.getName());
     }
+
+    @PostMapping("/{id}/complete-receive")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'STOREKEEPER')")
+    public void completeReceive(@PathVariable Long id, Authentication authentication) {
+        invoiceService.completeReceive(id, authentication.getName());
+    }
 }

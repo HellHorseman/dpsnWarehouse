@@ -224,16 +224,22 @@ public class InvoiceServiceImpl implements InvoiceService {
         Invoice invoice = invoiceRepository.findById(invoiceId)
                 .orElseThrow(() -> new RuntimeException("Накладная не найдена"));
 
-        if (!"draft".equals(invoice.getStatus())) {
-            throw new RuntimeException("Удалять позиции можно только из черновика");
+        // Разрешаем удалять только из черновика или частично отгруженной
+        if (!"draft".equals(invoice.getStatus()) && !"partially_shipped".equals(invoice.getStatus())) {
+            throw new RuntimeException("Удалять позиции можно только из черновика или частично отгруженной накладной");
         }
 
-        boolean removed = invoice.getItems().removeIf(item -> item.getId().equals(itemId));
+        InvoiceItem item = invoice.getItems().stream()
+                .filter(i -> i.getId().equals(itemId))
+                .findFirst()
+                .orElseThrow(() -> new RuntimeException("Позиция не найдена"));
 
-        if (!removed) {
-            throw new RuntimeException("Позиция с ID " + itemId + " не найдена в накладной");
+        // ЗАПРЕЩАЕМ удалять, если позиция уже отгружена (есть qtyShipped)
+        if (item.getQtyShipped() > 0) {
+            throw new RuntimeException("Нельзя удалить позицию, которая уже отгружена. Сначала отмените отгрузку сканированием.");
         }
 
+        invoice.getItems().remove(item);
         invoice.setUpdatedAt(ZonedDateTime.now());
         invoiceRepository.save(invoice);
     }
@@ -420,5 +426,33 @@ public class InvoiceServiceImpl implements InvoiceService {
         invoice.setUpdatedAt(ZonedDateTime.now());
         invoiceRepository.save(invoice); // Сохраняем только обновление времени, статус не трогаем
         return item;
+    }
+
+    @Override
+    @Transactional
+    public void completeReceive(Long invoiceId, String username) {
+        Invoice invoice = invoiceRepository.findById(invoiceId)
+                .orElseThrow(() -> new RuntimeException("Накладная не найдена"));
+
+        // Разрешаем завершать приёмку для shipped, partially_returned и partially_shipped
+        if (!"shipped".equals(invoice.getStatus()) &&
+                !"partially_returned".equals(invoice.getStatus()) &&
+                !"partially_shipped".equals(invoice.getStatus())) {
+            throw new RuntimeException("Завершить приёмку можно только для отгруженной накладной");
+        }
+
+        // Проверяем, всё ли вернули (только для QR-оборудования)
+        boolean allReturned = invoice.getItems().stream()
+                .filter(i -> i.getUnitId() != null)
+                .allMatch(i -> i.getQtyReturned() >= i.getQtyShipped());
+
+        if (allReturned) {
+            invoice.setStatus("returned");
+        } else {
+            invoice.setStatus("partially_returned");
+        }
+
+        invoice.setUpdatedAt(ZonedDateTime.now());
+        invoiceRepository.save(invoice);
     }
 }

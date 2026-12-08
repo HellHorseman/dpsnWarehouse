@@ -24,4 +24,5 @@ public interface InvoiceService {
     void deleteDraftInvoice(Long invoiceId);
     void updateItemBox(Long invoiceId, Long itemId, Long boxId);
     InvoiceItem scanAndProcess(Long invoiceId, String qrCode, String username);
+    void completeReceive(Long invoiceId, String username);
 }
