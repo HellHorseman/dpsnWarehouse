@@ -37,10 +37,8 @@ public class InvoiceController {
 
     @PostMapping("/{id}/ship")
     @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'STOREKEEPER')")
-    public void shipInvoice(@PathVariable Long id,
-                            @RequestBody ShipInvoiceRequest request,
-                            Authentication authentication) {
-        invoiceService.shipInvoice(id, authentication.getName());
+    public void shipInvoice(@PathVariable Long id, @RequestBody ShipInvoiceRequest request, Authentication authentication) {
+        invoiceService.shipInvoice(id, request.getUnitIds(), authentication.getName());
     }
 
     @PostMapping("/{id}/receive")
